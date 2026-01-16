@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水密隔艙原理：側面剖面模擬</title>
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #3498db;
+            --danger: #c0392b;
+            --success: #27ae60;
+            --wood-dark: #4e342e;
+            --wood-light: #8d6e63;
+            --water: rgba(41, 128, 185, 0.7);
+            --water-surface: rgba(135, 206, 250, 0.9);
+            --bg-grad: linear-gradient(180deg, #87CEEB 0%, #E0F7FA 100%);
+        }
+
+        body {
+            font-family: "Microsoft JhengHei", sans-serif;
+            margin: 0;
+            background: #f0f4f8;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        header {
+            background: white;
+            width: 100%;
+            padding: 15px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+            text-align: center;
+            z-index: 10;
+        }
+        h1 { margin: 0; font-size: 1.4rem; color: var(--primary); }
+        .subtitle { font-size: 0.9rem; color: #666; margin-top: 5px; }
+
+        /* 主容器 */
+        .main-stage {
+            flex: 1;
+            width: 95%;
+            max-width: 1100px;
+            margin: 20px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            display: flex;
+            overflow: hidden;
+        }
+
+        /* 左側：視覺模擬區 */
+        .sim-area {
+            flex: 2;
+            position: relative;
+            background: var(--bg-grad);
+            overflow: hidden;
+            border-right: 1px solid #ddd;
+        }
+
+        /* 海水背景 */
+        .sea {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 45%;
+            background: linear-gradient(to bottom, #2980b9 0%, #2c3e50 100%);
+            z-index: 1;
+        }
+        .wave-anim {
+            position: absolute;
+            top: -30px;
+            width: 200%;
+            height: 60px;
+            background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" preserveAspectRatio="none"><path d="M321.39,56.44c58-10.79,114.16-30.13,172-41.86,82.39-16.72,168.19-17.73,250.45-.39C823.78,31,906.67,72,985.66,92.83c70.05,18.48,146.53,26.09,214.34,3V0H0V27.35A600.21,600.21,0,0,0,321.39,56.44Z" fill="%232980b9" opacity="0.4"/></svg>');
+            background-size: 50% 100%;
+            animation: wave 8s linear infinite;
+        }
+        @keyframes wave { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+
+        /* 船隻容器 (負責下沉動畫) */
+        .ship-container {
+            position: absolute;
+            left: 50%;
+            top: 50%; /* 初始位置 */
+            width: 600px;
+            height: 250px;
+            transform: translate(-50%, -50%);
+            z-index: 5;
+            transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        }
+
+        /* SVG 樣式 */
+        .hull-frame { fill: none; stroke: #3E2723; stroke-width: 4; }
+        .compartment-bg { fill: #D7CCC8; }
+        
+        /* 隔板樣式 */
+        .bulkhead-line { stroke: #3E2723; stroke-width: 3; stroke-linecap: round; }
+        
+        /* 水 */
+        .water-rect { fill: rgba(41, 128, 185, 0.85); transition: height 0.3s ease, y 0.3s ease; }
+
+        /* 無隔艙模式：隱藏隔板 */
+        .ship-container.no-bulkheads .bulkhead-group { opacity: 0.1; }
+        .ship-container.no-bulkheads .bulkhead-line { stroke-dasharray: 4 4; }
+
+        /* 標籤 */
+        .label { font-size: 12px; fill: #5D4037; font-weight: bold; pointer-events: none; }
+        .label-bow { text-anchor: start; }
+        .label-stern { text-anchor: end; }
+
+        /* 右側：控制面板 */
+        .controls {
+            flex: 1;
+            padding: 30px;
+            background: #fff;
+            display: flex;
+            flex-direction: column;
+            gap: 25px;
+            overflow-y: auto;
+        }
+
+        .panel-box {
+            border: 1px solid #eee;
+            padding: 20px;
+            border-radius: 8px;
+            background: #fafafa;
+        }
+        .panel-title {
+            font-weight: bold;
+            color: var(--primary);
+            margin-bottom: 15px;
+            display: block;
+            border-left: 4px solid var(--accent);
+            padding-left: 10px;
+        }
+
+        .toggle-group { display: flex; gap: 10px; }
+        .btn {
+            flex: 1;
+            padding: 10px;
+            border: 2px solid #ddd;
+            background: white;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+            color: #777;
+        }
+        .btn.active {
+            border-color: var(--accent);
+            background: var(--accent);
+            color: white;
+            box-shadow: 0 4px 10px rgba(52, 152, 219, 0.3);
+        }
+
+        .slider-wrapper { position: relative; padding: 10px 0; }
+        input[type=range] {
+            width: 100%;
+            height: 6px;
+            background: #e0e0e0;
+            border-radius: 3px;
+            outline: none;
+            -webkit-appearance: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 22px;
+            height: 22px;
+            background: var(--danger);
+            border: 3px solid white;
+            border-radius: 50%;
+            cursor: grab;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            transition: transform 0.1s;
+        }
+
+        .data-row { display: flex; justify-content: space-between; margin-bottom: 8px; }
+        .data-val { font-weight: bold; color: var(--primary); }
+        .status-box {
+            text-align: center;
+            padding: 8px;
+            border-radius: 4px;
+            font-weight: bold;
+            margin-top: 10px;
+            color: white;
+            background: var(--success);
+            transition: background 0.3s;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🚢 水密隔艙原理：側面剖面展示</h1>
+    <div class="subtitle">視角：船體側面 (Side View) | 結構：垂直水密隔艙</div>
+</header>
+
+<div class="main-stage">
+    
+    <!-- 視覺模擬 -->
+    <div class="sim-area">
+        <div class="wave-anim"></div>
+        <div class="sea"></div>
+
+        <!-- SVG 船體 (側面) -->
+        <div class="ship-container" id="ship">
+            <svg width="600" height="250" viewBox="0 0 600 250" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <!-- 1. 定義船體路徑 (作為遮罩 ClipPath) -->
+                    <!-- 注意：此路徑定義了可視區域，確保隔板線條不超出船身 -->
+                    <clipPath id="hullClip">
+                        <!-- 船身形狀：船頭翹起，船尾較方 -->
+                        <path d="M50,70 L550,70 C550,70 540,180 480,210 L120,210 C60,180 50,70 50,70 Z" />
+                    </clipPath>
+                    
+                    <linearGradient id="woodGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" style="stop-color:#8D6E63;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#5D4037;stop-opacity:1" />
+                    </linearGradient>
+                </defs>
+
+                <!-- 2. 船艙背景 (使用 ClipPath 確保形狀) -->
+                <path d="M50,70 L550,70 C550,70 540,180 480,210 L120,210 C60,180 50,70 50,70 Z" class="compartment-bg" />
+
+                <!-- 3. 內部內容 (水與隔板) - 全部應用 ClipPath -->
+                <g clip-path="url(#hullClip)">
+                    
+                    <!-- 水位 (對應 6 個隔艙) -->
+                    <!-- 船身總寬約 500 (50 to 550)。每個艙約 83寬 -->
+                    <!-- 船體底部約 y=210, 甲板 y=70, 高度約 140 -->
+                    
+                    <!-- 艙 6 (船尾) -->
+                    <rect id="w6" x="50" y="210" width="83" height="0" class="water-rect" />
+                    <!-- 艙 5 -->
+                    <rect id="w5" x="133" y="210" width="83" height="0" class="water-rect" />
+                    <!-- 艙 4 -->
+                    <rect id="w4" x="216" y="210" width="83" height="0" class="water-rect" />
+                    <!-- 艙 3 -->
+                    <rect id="w3" x="299" y="210" width="83" height="0" class="water-rect" />
+                    <!-- 艙 2 -->
+                    <rect id="w2" x="382" y="210" width="83" height="0" class="water-rect" />
+                    <!-- 艙 1 (船頭) -->
+                    <rect id="w1" x="465" y="210" width="85" height="0" class="water-rect" />
+
+                    <!-- 垂直隔板 (Bulkheads) -->
+                    <g class="bulkhead-group">
+                        <!-- 注意：線條長度故意畫長一點 (y1=50, y2=220)，因為有 clip-path 會自動裁切 -->
+                        <line x1="133" y1="50" x2="133" y2="220" class="bulkhead-line" />
+                        <line x1="216" y1="50" x2="216" y2="220" class="bulkhead-line" />
+                        <line x1="299" y1="50" x2="299" y2="220" class="bulkhead-line" />
+                        <line x1="382" y1="50" x2="382" y2="220" class="bulkhead-line" />
+                        <line x1="465" y1="50" x2="465" y2="220" class="bulkhead-line" />
+                    </g>
+                </g>
+
+                <!-- 4. 船體外框 (畫在最上層，遮蓋邊緣) -->
+                <path d="M50,70 L550,70 C550,70 540,180 480,210 L120,210 C60,180 50,70 50,70 Z" class="hull-frame" fill="none" />
+                
+                <!-- 甲板線 -->
+                <line x1="40" y1="70" x2="560" y2="70" stroke="#3E2723" stroke-width="4" stroke-linecap="round" />
+
+                <!-- 文字 -->
+                <text x="560" y="60" class="label label-bow">船頭 ➤</text>
+                <text x="40" y="60" class="label label-stern">◀ 船尾</text>
+                <text x="300" y="140" class="label" fill-opacity="0.3" text-anchor="middle" font-size="30">側面剖面</text>
+
+            </svg>
+        </div>
+    </div>
+
+    <!-- 控制面板 -->
+    <div class="controls">
+        <div class="panel-box">
+            <span class="panel-title">1. 結構設定</span>
+            <div class="toggle-group">
+                <button class="btn active" id="btn-iso" onclick="setMode(true)">✅ 水密隔艙 (有隔板)</button>
+                <button class="btn" id="btn-open" onclick="setMode(false)">❌ 開放式 (無隔板)</button>
+            </div>
+            <p style="font-size: 0.85rem; color: #666; margin-top:10px; line-height: 1.5;">
+                觀察左圖：在「水密隔艙」模式下，船體被垂直的隔板分為 6 個獨立空間。切換模式可隱藏隔板（虛線顯示）。
+            </p>
+        </div>
+
+        <div class="panel-box">
+            <span class="panel-title">2. 受損模擬 (船頭撞擊)</span>
+            <div class="slider-wrapper">
+                <input type="range" id="damage" min="0" max="6" step="1" value="0" oninput="update()">
+            </div>
+            <div class="data-row">
+                <span>當前受損：</span>
+                <span class="data-val" id="damage-val">完好無損</span>
+            </div>
+            <p style="font-size: 0.8rem; color: #888;">
+                💡 拖動滑桿模擬船頭觸礁。觀察水如何被限制在特定的隔艙內，或漫延全船。
+            </p>
+        </div>
+
+        <div class="panel-box">
+            <span class="panel-title">3. 物理數據</span>
+            <div class="data-row">
+                <span>剩餘浮力：</span>
+                <span class="data-val" id="buoyancy">100%</span>
+            </div>
+            <div class="data-row">
+                <span>傾斜角度：</span>
+                <span class="data-val" id="tilt">0°</span>
+            </div>
+            <div class="status-box" id="status">安全航行</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let isWatertight = true;
+    const MAX_COMPARTMENTS = 6;
+    const SHIP_HEIGHT = 140; // 210 - 70
+    const BASE_Y = 210;
+
+    function setMode(mode) {
+        isWatertight = mode;
+        document.getElementById('btn-iso').className = mode ? 'btn active' : 'btn';
+        document.getElementById('btn-open').className = !mode ? 'btn active' : 'btn';
+        
+        const ship = document.getElementById('ship');
+        if (mode) {
+            ship.classList.remove('no-bulkheads');
+        } else {
+            ship.classList.add('no-bulkheads');
+        }
+        update();
+    }
+
+    function update() {
+        const slider = document.getElementById('damage');
+        const val = parseInt(slider.value);
+        
+        // 更新文字
+        const damageText = document.getElementById('damage-val');
+        if (val === 0) damageText.innerText = "完好無損";
+        else damageText.innerText = `受損艙數: ${val} 個`;
+
+        // 計算水位
+        let totalFloodedRatio = 0;
+
+        for (let i = 1; i <= MAX_COMPARTMENTS; i++) {
+            const rect = document.getElementById('w' + i);
+            let fillRatio = 0;
+
+            if (isWatertight) {
+                // 水密模式：只有受損的艙進水 (假設受損是從船頭 #1 開始)
+                // 船頭是 #1 (右側)
+                // 如果 val=2，則 #1, #2 進水
+                if (i <= val) {
+                    fillRatio = 0.85; // 進水 85%
+                } else {
+                    fillRatio = 0;
+                }
+            } else {
+                // 無隔艙模式：一旦有破洞，全船進水
+                // 為了視覺效果，隨 slider 增加水位
+                if (val > 0) {
+                    fillRatio = 0.85; // 全船進水
+                } else {
+                    fillRatio = 0;
+                }
+            }
+
+            // 更新 SVG Rect
+            const h = fillRatio * SHIP_HEIGHT;
+            rect.setAttribute('height', h);
+            rect.setAttribute('y', BASE_Y - h);
+            
+            if (isWatertight) {
+                if (i <= val) totalFloodedRatio += 1;
+            } else {
+                if (val > 0) totalFloodedRatio += 1; // 每個艙都算進水
+            }
+        }
+
+        // 物理計算
+        let buoyancy = 100;
+        let tilt = 0;
+        let sink = 0;
+        const statusBox = document.getElementById('status');
+
+        if (isWatertight) {
+            buoyancy = Math.max(0, 100 - (val * 16));
+            tilt = val * 3; // 船頭下沉傾斜
+            sink = val * 10;
+        } else {
+            if (val > 0) {
+                buoyancy = 0;
+                sink = 150; // 沉沒
+                tilt = 5;
+            }
+        }
+
+        // 狀態判斷
+        if (buoyancy < 10 || sink > 120) {
+            statusBox.innerText = "☠️ 船隻沉沒";
+            statusBox.style.background = "#2c3e50";
+        } else if (buoyancy < 50) {
+            statusBox.innerText = "⚠️ 危險";
+            statusBox.style.background = "#c0392b";
+        } else if (val > 0) {
+            statusBox.innerText = "🟡 局部受損 (安全)";
+            statusBox.style.background = "#f39c12";
+        } else {
+            statusBox.innerText = "🟢 安全航行";
+            statusBox.style.background = "#27ae60";
+        }
+
+        // 數據顯示
+        document.getElementById('buoyancy').innerText = Math.round(buoyancy) + "%";
+        document.getElementById('tilt').innerText = tilt + "°";
+
+        // 動畫變換
+        const ship = document.getElementById('ship');
+        ship.style.transform = `translate(-50%, calc(-50% + ${sink}px)) rotate(${tilt}deg)`;
+    }
+
+    // 初始化
+    setMode(true);
+</script>
+
+</body>
+</html>
